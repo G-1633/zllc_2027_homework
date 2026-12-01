@@ -17,4 +17,5 @@ version: "2.1"
 options:
     canstm32h723vg:
         files: {}
-        virtualPathFiles: {}
+        virtualPathFiles:
+            <virtual_root>/Application/User/Core/tim.c: ""

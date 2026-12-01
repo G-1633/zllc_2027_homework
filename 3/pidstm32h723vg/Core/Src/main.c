@@ -157,7 +157,7 @@ float PID_Position_Calc(PID *pid, float Target_val, float Actual_val)  //位置�
 	if(pid->output > pid->outputmax )  pid->output = pid->outputmax; 
 	if(pid->output < - pid->outputmax )  pid->output = -pid->outputmax;
 	
-	return pid->output ;   //输出为pwm值
+	return pid->output ;   
 }
 
 //PID初始化
@@ -173,23 +173,6 @@ void PID_Init(PID *pid, float Kp , float Ki , float Kd , float Limit_value)
 PID postion_pid;
 PID pid_speed;
 PID pid_angle;
-float Encoder_Speed =0;
-float Position =0;
-float Speed=0;
-float Target_val =500;
-//---- 获得电机的脉冲
-int16_t Encoder_Get(void)
-{
-	int16_t Temp;
-	Temp = (int16_t)__HAL_TIM_GetCounter(&htim4); 
-	__HAL_TIM_SetCounter(&htim4, 0);
-	return Temp;
-}
-void Set_Pwm(int motor_pwm)
-{
-	__HAL_TIM_SetCompare(&htim1, TIM_CHANNEL_1,motor_pwm);
-}
-
 
 
 //---------------------------一阶滤波-----------------------------------
@@ -239,22 +222,25 @@ void Enc_Update(uint16_t raw)
     enc.total   += diff;
     enc.last_raw = raw;
 }
-static uint8_t tx_volt[8] = {0};      
+static uint8_t tx_volt[8] = {0};
 
-static void GM6020_SetVoltage(int32_t v)
+/* 电流控制：范围 ±16384（约 ±3 A） */
+#define GM6020_CUR_MAX   16384
+
+static void GM6020_SetCurrent(int32_t cur)
 {
-    if (v >  30000) v =  30000;
-    if (v < -30000) v = -30000;
+    if (cur >  GM6020_CUR_MAX) cur =  GM6020_CUR_MAX;
+    if (cur < -GM6020_CUR_MAX) cur = -GM6020_CUR_MAX;
 
-    tx_volt[0] = (uint8_t)(v >> 8);
-    tx_volt[1] = (uint8_t)v;
-    
-    FDCAN_SendStd(&hfdcan1, 0x1FF, tx_volt);
+    tx_volt[0] = (uint8_t)(cur >> 8);
+    tx_volt[1] = (uint8_t)cur;
+
+    FDCAN_SendStd(&hfdcan1, 0x1FE, tx_volt);
 }
 
 #define CTRL_DT   0.00025f        
 
-float g_target_speed = 0;         
+float g_target_speed = 100;         
 float g_target_angle = 0;         
 uint8_t g_mode = 0;               
 
@@ -266,15 +252,15 @@ static void MotorControl(void)
     g_angle_deg = LPF_Update(&lpf_angle, angle_deg);
     g_speed_rpm = LPF_Update(&lpf_speed, (float)GM6020.speed);
 
-    float volt;
+    float out;
     if (g_mode == 0) {
-        volt = PID_Position_Calc(&pid_speed, g_target_speed, g_speed_rpm);
+        out = PID_Position_Calc(&pid_speed, g_target_speed, g_speed_rpm);
     } else {
         float sp = PID_Position_Calc(&pid_angle, g_target_angle, g_angle_deg);
-        volt = PID_Position_Calc(&pid_speed, sp, g_speed_rpm);
+        out = PID_Position_Calc(&pid_speed, sp, g_speed_rpm);
     }
 
-    GM6020_SetVoltage((int32_t)volt);
+    GM6020_SetCurrent((int32_t)out);
 }
 
 /* USER CODE END 0 */
@@ -325,7 +311,7 @@ int main(void)
   uint8_t tx[8]={0};
 
   PID_Init(&postion_pid, 1.0, 0, 1.0, 7000);
-  PID_Init(&pid_speed, 50.0f, 0.0005f, 0.0f, 30000.0f);   
+  PID_Init(&pid_speed, 50.0f, 0.0005f, 0.0f, 16384.0f);   
   PID_Init(&pid_angle,  2.0f, 0.0f,    200.0f, 200.0f);   
   /* USER CODE END 2 */
 
@@ -423,7 +409,7 @@ void HAL_FDCAN_RxFifo0Callback(FDCAN_HandleTypeDef *hfdcan, uint32_t RxFifo0ITs)
 }
 void HAL_TIM_PeriodElapsedCallback(TIM_HandleTypeDef *htim)
 {
-    if (htim->Instance == TIM2)      /* 多个定时器共用这个回调时必须判 */
+    if (htim->Instance == TIM2)      
     {
         MotorControl();
     }
